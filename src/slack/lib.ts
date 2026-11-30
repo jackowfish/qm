@@ -64,10 +64,12 @@ export {
   downloadSlackFile,
   stageSlackFiles,
   uploadAttachments,
+  uploadTextFile,
   uploadFailureNote,
 } from "./attachments.ts";
 export {
   approvalCardDestination,
+  approvalCommandFile,
   approvalMessage,
   approvalDecisionMessage,
   type StoredApproval,

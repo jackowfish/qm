@@ -140,6 +140,20 @@ export async function uploadAttachments(
   return { uploaded: true, ...(messageTs ? { messageTs } : {}) };
 }
 
+export async function uploadTextFile(
+  client: UploadClient,
+  channel: string,
+  threadTs: string | undefined,
+  file: { filename: string; content: string },
+): Promise<void> {
+  const res = await client.files.uploadV2({
+    channel_id: channel,
+    ...(threadTs ? { thread_ts: threadTs } : {}),
+    file_uploads: [{ filename: file.filename, content: file.content }],
+  });
+  for (const fileId of parseUploadedFileIds(res)) await waitForShareCommit(client, channel, fileId);
+}
+
 export function uploadFailureNote(err: unknown): string {
   const e = err as { data?: { needed?: string } };
   const code = slackErrorCode(err) ?? "";
