@@ -55,6 +55,8 @@ export function registerSlackEvents(
     allowActor?: (actor: ActorAssertion) => boolean;
     denyResponder?: DenyResponder;
     webUiPublicUrl?: string;
+    settingsUrl?: string;
+    agentLabel?: (channel: string) => Promise<string | undefined>;
     backfillHistory?: (client: unknown, channel: string) => Promise<unknown>;
     ensureHeader?: (
       client: SurfaceHeaderClient,
@@ -379,6 +381,8 @@ export function registerSlackEvents(
         joinerUserId: e.user,
         botUserId: ids.botUserId,
         webUiPublicUrl: deps.webUiPublicUrl,
+        ...(deps.settingsUrl ? { settingsUrl: deps.settingsUrl } : {}),
+        ...(deps.agentLabel ? { agentLabel: deps.agentLabel } : {}),
         syncDirectory: () => forceDirectorySync(client),
         ...(deps.ensureHeader
           ? {

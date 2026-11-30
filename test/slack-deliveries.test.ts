@@ -25,6 +25,7 @@ async function deliver(
     updateError?: string;
     provenance?: Record<string, unknown>;
     readSurfaceMessages?: (container: string, opts: Record<string, unknown>) => Promise<unknown[]>;
+    webUiLinks?: false;
   } = {},
 ) {
   const delivery = {
@@ -99,6 +100,7 @@ async function deliver(
   const deliverer = createSlackDeliverer({
     core: core as never,
     webUiPublicUrl,
+    ...(row.webUiLinks === false ? { webUiLinks: false as const } : {}),
     flow: {
       inFlightRuns: new Set<string>(),
       fetchBlobFromCore: async (id: string) => Buffer.from(id),
@@ -124,6 +126,14 @@ test("webhook deliveries link their title to the webhook's settings, defaulting 
     "PR review · <https://agent.example/webhooks/wh-1|Settings>",
   );
   assert.equal(await footer(base), "Webhook · <https://agent.example/webhooks/wh-1|Settings>");
+});
+
+test("cron deliveries omit settings when web UI links are turned off", async () => {
+  const { posts } = await deliver({}, "cron:c1:fire:123", "https://agent.example/web-ui/", undefined, {
+    webUiLinks: false,
+  });
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0]!.blocks, undefined);
 });
 
 for (const type of ["slack", "group", "principal"]) {

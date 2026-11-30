@@ -88,12 +88,14 @@ export function createSlackDeliverer(deps: {
   continuePrivate?: (runId: string, task: string) => Promise<void>;
   core: SlackCoreClient;
   webUiPublicUrl?: string;
+  webUiLinks?: false;
   flow: TurnFlow;
   threads: ReturnType<typeof createThreadTracker>;
   clientForIdentity(identity: string): any;
   card?: (channel: string, threadTs: string) => SlackStatusCard | undefined;
 }): { deliver(client: any, d: Delivery): Promise<void> } {
   const { core, flow, threads, clientForIdentity } = deps;
+  const linkedWebUiUrl = deps.webUiLinks === false ? undefined : deps.webUiPublicUrl;
   const recoveredRow = (d: Delivery): boolean =>
     typeof d.createdAt === "number" && Date.now() - d.createdAt > SLACK_DELIVERY_CLAIM_MS;
   const { inFlightRuns } = flow;
@@ -119,7 +121,7 @@ export function createSlackDeliverer(deps: {
     const continues = await personaContinues(core.readSurfaceMessages?.bind(core), at, d.destination.persona);
     const origin = originContext({
       ...(continues ? {} : { persona: d.destination.persona, project: d.destination.project }),
-      webUiPublicUrl: deps.webUiPublicUrl,
+      webUiPublicUrl: linkedWebUiUrl,
       ...(source ? { source } : {}),
     });
     return origin ? [...attribution, origin] : attribution;
@@ -292,7 +294,7 @@ export function createSlackDeliverer(deps: {
                 .postMessage(
                   slackPersonaReplyArgs(channel, uploadFailureNote(err), root, {
                     persona: d.destination.persona,
-                    webUiPublicUrl: deps.webUiPublicUrl,
+                    webUiPublicUrl: linkedWebUiUrl,
                   }),
                 )
                 .catch(swallowAs("slack: post upload-failure note", undefined));
@@ -458,7 +460,7 @@ export function createSlackDeliverer(deps: {
               .postMessage(
                 slackPersonaReplyArgs(channel, uploadFailureNote(uploadError), threadTs, {
                   persona: d.destination.persona,
-                  webUiPublicUrl: deps.webUiPublicUrl,
+                  webUiPublicUrl: linkedWebUiUrl,
                 }),
               )
               .catch(swallowAs("slack: post principal upload-failure note", undefined));

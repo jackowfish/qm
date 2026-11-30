@@ -5,6 +5,7 @@ import { botIdentityFromEnv } from "./delivery.ts";
 import { normalizeAllowFrom, parseAllowFrom } from "./allow-from.ts";
 import { trimTrailing, trimTrailingSlashes } from "../util/text.ts";
 import { errMessage } from "../util/errors.ts";
+import { boolEnvStrict } from "../util/env.ts";
 
 export const NO_RETRY = { retryConfig: { retries: 0 } } as const;
 export const HISTORY_NO_RETRY = { ...NO_RETRY, rejectRateLimitedCalls: true } as const;
@@ -38,6 +39,8 @@ export interface SlackPluginConfig {
   userToken?: string;
   copilotBotToken?: string;
   webUiPublicUrl?: string;
+  settingsUrl?: string;
+  webUiLinks?: false;
   identityEmail?: string;
   logLevel?: string;
   userSnapshotTtlMs?: number;
@@ -96,6 +99,8 @@ export function slackPluginConfigFromEnv(
     ...opt("userToken", env.SLACK_USER_TOKEN),
     ...opt("copilotBotToken", env.SLACK_COPILOT_BOT_TOKEN),
     ...opt("webUiPublicUrl", env.PUBLIC_WEB_URL),
+    ...opt("settingsUrl", env.SLACK_SETTINGS_URL?.trim() || undefined),
+    ...(boolEnvStrict("SLACK_WEB_UI_LINKS", env.SLACK_WEB_UI_LINKS) === false ? { webUiLinks: false as const } : {}),
     ...opt("sharedServiceUrl", env.QM_SLACK_SERVICE_URL),
     ...opt("identityEmail", env.SLACK_IDENTITY_EMAIL),
     ...(() => {
