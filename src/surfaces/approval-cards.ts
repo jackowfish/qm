@@ -21,7 +21,6 @@ export interface PendingApproval {
   summary?: string;
   kind?: "approval" | "input";
   grantModes?: { session: boolean; always: boolean };
-  originUrl?: string;
 }
 
 export interface CardButton {
@@ -31,7 +30,7 @@ export interface CardButton {
   style?: "primary" | "danger";
 }
 
-export function approvalButtons(p: Pick<PendingApproval, "requestId" | "grantModes">, reviewable = true): CardButton[] {
+export function approvalButtons(p: Pick<PendingApproval, "requestId" | "grantModes">): CardButton[] {
   const allow: CardButton[] = [
     { actionId: "hilo_allow_once", value: p.requestId, label: "Allow once", style: "primary" },
     ...(p.grantModes?.session === false
@@ -41,7 +40,7 @@ export function approvalButtons(p: Pick<PendingApproval, "requestId" | "grantMod
       ? []
       : [{ actionId: "hilo_allow_always", value: p.requestId, label: "Allow always" }]),
   ];
-  return [...(reviewable ? allow : []), { actionId: "hilo_deny", value: p.requestId, label: "Deny", style: "danger" }];
+  return [...allow, { actionId: "hilo_deny", value: p.requestId, label: "Deny", style: "danger" }];
 }
 
 type ReplayedFields = "async" | "idempotencyKey" | "redeliveryKey" | "approval";

@@ -90,6 +90,16 @@ function toolTitle(view: ToolCallView): string {
     : inlineCode(escapeSlackText(view.label));
 }
 
+export function approvalCommandFile(p: PendingApproval): { filename: string; content: string } | undefined {
+  if (p.kind === "input") return undefined;
+  const view = toolCallView(p);
+  if (view && argLines(view.args).join("\n").length <= INLINE_COMMAND_MAX) return undefined;
+  if (p.command.length <= INLINE_COMMAND_MAX) return undefined;
+  const content = view ? JSON.stringify(view.args, null, 2) : p.command;
+  if (slackSectionBlocks(content, { code: true }).length <= COMMAND_SECTIONS_MAX) return undefined;
+  return { filename: view ? "arguments.json" : "command.txt", content };
+}
+
 export function approvalMessage(approvals: readonly PendingApproval[]): SlackApprovalMessage {
   const items = approvals.length
     ? approvals
@@ -122,7 +132,7 @@ export function approvalMessage(approvals: readonly PendingApproval[]): SlackApp
       lines.push(
         shown
           ? commandHeading
-          : `${commandHeading} too long to show in Slack. Open ${p.originUrl && /^https?:\/\//.test(p.originUrl) ? `<${p.originUrl.replaceAll("|", "%7C").replaceAll(">", "%3E")}|this conversation in QM>` : "this conversation in QM"} on the web to review and approve it.`,
+          : `${commandHeading} too long to show here. Review the full text in \`${view ? "arguments.json" : "command.txt"}\` above before you approve.`,
       );
     else if (p.kind !== "input") lines.push(`*Command:* ${inlineCode(p.command)}`);
     lines.push(`*Flagged as:* ${clip(p.reason, 200)}`);
@@ -134,7 +144,7 @@ export function approvalMessage(approvals: readonly PendingApproval[]): SlackApp
     blocks.push({
       type: "actions",
       block_id: `${APPROVAL_BLOCK_PREFIX}${p.requestId || "unknown"}`.slice(0, 255),
-      elements: approvalButtons(p, !longCommand || shown).map(slackButton),
+      elements: approvalButtons(p).map(slackButton),
     });
   }
   return { text, blocks };

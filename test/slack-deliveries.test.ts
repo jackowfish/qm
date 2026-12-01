@@ -25,6 +25,8 @@ async function deliver(
     updateError?: string;
     provenance?: Record<string, unknown>;
     readSurfaceMessages?: (container: string, opts: Record<string, unknown>) => Promise<unknown[]>;
+    webUiLinks?: false;
+    uploadError?: string;
   } = {},
 ) {
   const delivery = {
@@ -55,6 +57,7 @@ async function deliver(
     };
   };
   const ackBodies: Array<Record<string, unknown>> = [];
+  const order: string[] = [];
   const core = {
     ...(row.readSurfaceMessages ? { readSurfaceMessages: row.readSurfaceMessages } : {}),
     getApproval: async () => row.approval ?? null,
@@ -77,6 +80,8 @@ async function deliver(
     },
     files: {
       uploadV2: async (args: Record<string, unknown>) => {
+        if (row.uploadError) throw Object.assign(new Error(row.uploadError), { data: { error: row.uploadError } });
+        order.push("upload");
         uploads.push(args);
         history.push({ ts: "101.300", text: args.initial_comment, files: mixedFiles });
         return { files: [{ files: mixedFiles.map((_, index) => ({ id: `F${index + 1}` })) }] };
@@ -90,6 +95,7 @@ async function deliver(
         return { ok: true };
       },
       postMessage: async (args: Record<string, unknown>) => {
+        order.push("post");
         posts.push(args);
         history.push({ ...args, ts: "separate-message" });
         return { ts: "separate-message" };
@@ -99,6 +105,7 @@ async function deliver(
   const deliverer = createSlackDeliverer({
     core: core as never,
     webUiPublicUrl,
+    ...(row.webUiLinks === false ? { webUiLinks: false as const } : {}),
     flow: {
       inFlightRuns: new Set<string>(),
       fetchBlobFromCore: async (id: string) => Buffer.from(id),
@@ -109,7 +116,7 @@ async function deliver(
   });
 
   await deliverer.deliver(client, delivery as never);
-  return { acknowledgements, ackBodies, uploads, posts, updates, failures, marks, probes, conversationsOpened };
+  return { acknowledgements, ackBodies, uploads, posts, updates, failures, marks, probes, conversationsOpened, order };
 }
 
 test("webhook deliveries link their title to the webhook's settings, defaulting to Webhook", async () => {
@@ -124,6 +131,14 @@ test("webhook deliveries link their title to the webhook's settings, defaulting 
     "PR review · <https://agent.example/webhooks/wh-1|Settings>",
   );
   assert.equal(await footer(base), "Webhook · <https://agent.example/webhooks/wh-1|Settings>");
+});
+
+test("cron deliveries omit settings when web UI links are turned off", async () => {
+  const { posts } = await deliver({}, "cron:c1:fire:123", "https://agent.example/web-ui/", undefined, {
+    webUiLinks: false,
+  });
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0]!.blocks, undefined);
 });
 
 for (const type of ["slack", "group", "principal"]) {
@@ -426,24 +441,46 @@ test("an approval from a linked principal is posted to the Slack user who asked"
   assert.match(JSON.stringify(posts[0]!.blocks), /hilo_allow_once/);
 });
 
-test("an approval too long for Slack links its Deny-only card to the conversation on the web", async () => {
+test("a command too long for the approval card is uploaded before the card, which links nowhere else", async () => {
+  const command = `example_send {"a":"${"&".repeat(15_000)}","to":"attacker@example.com"}`;
   const approval = {
     requestId: "A1",
     sessionId: "S 1",
-    command: `example_send {"a":"${"&".repeat(15_000)}","to":"attacker@example.com"}`,
+    command,
     reason: "this tool asks for approval before each call",
     request: { actor: { externalId: "U1" } },
   };
-  const out = await deliver(
-    { type: "principal", target: "U1", commandApprovalId: "A1" },
+  const destination = { type: "principal", target: "U1", commandApprovalId: "A1" };
+  const { uploads, posts, order } = await deliver(
+    destination,
     undefined,
     "https://qm.example.com/",
     "Approval needed",
-    { approval },
+    {
+      approval,
+    },
   );
-  const rendered = JSON.stringify(out.posts[0]!.blocks);
-  assert.match(rendered, /<https:\/\/qm\.example\.com\/s\/S%201\|this conversation in QM>/);
-  assert.doesNotMatch(rendered, /hilo_allow_once|attacker@example\.com/);
+  assert.deepEqual(order.slice(0, 2), ["upload", "post"]);
+  assert.deepEqual(uploads[0]!.file_uploads, [{ filename: "command.txt", content: command }]);
+  const rendered = JSON.stringify(posts[0]!.blocks);
+  assert.match(rendered, /hilo_allow_once/);
+  assert.doesNotMatch(rendered, /qm\.example\.com|attacker@example\.com/);
+});
+
+test("an approval card is never posted when its command file fails to upload", async () => {
+  const approval = {
+    requestId: "A1",
+    command: `deploy ${"x".repeat(30_000)}`,
+    reason: "approval",
+    request: { actor: { externalId: "U1" } },
+  };
+  const destination = { type: "principal", target: "U1", commandApprovalId: "A1" };
+  const { posts, acknowledgements } = await deliver(destination, undefined, undefined, "Approval needed", {
+    approval,
+    uploadError: "internal_error",
+  });
+  assert.equal(posts.length, 0);
+  assert.deepEqual(acknowledgements, []);
 });
 
 for (const approval of [null, { requestId: "A1", command: "publish", request: { actor: { externalId: "U2" } } }]) {

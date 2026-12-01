@@ -2,7 +2,12 @@ import { extractPrivateContinuation } from "./external-access.ts";
 import { deployAccessMessage } from "./deploy-access.ts";
 import { approvalDeliveryKey } from "../surfaces/approval-cards.ts";
 import { samePerson } from "../directory/person.ts";
-import { approvalDeliveryRecipient, approvalMessage, type ApprovalRequester } from "./approval-cards.ts";
+import {
+  approvalCommandFile,
+  approvalDeliveryRecipient,
+  approvalMessage,
+  type ApprovalRequester,
+} from "./approval-cards.ts";
 import { deliverKeychainCard } from "./keychain-approvals.ts";
 import { errMessage, errText, swallow, swallowAs } from "../util/errors.ts";
 import { performance } from "node:perf_hooks";
@@ -29,6 +34,7 @@ import {
   stripReactionDirectives,
   toSlackMrkdwn,
   uploadAttachments,
+  uploadTextFile,
   uploadFailureNote,
   applyReactions,
 } from "./lib.ts";
@@ -38,7 +44,6 @@ import { liveRunHoldsDelivery, runDeliveryId, type TurnFlow } from "../surfaces/
 import { cleanAgentReplyForSlack, stripSlackDirectives } from "./messaging.ts";
 import { cronIdOf } from "../sessions/session-store.ts";
 import { slackErrorCode } from "./payloads.ts";
-import { trimTrailingSlashes } from "../util/text.ts";
 import { SLACK_DELIVERY_CLAIM_MS } from "./delivery-jobs.ts";
 import { slackRetryAfterMs } from "./delivery.ts";
 import type { SlackStatusCard } from "./session-status.ts";
@@ -88,12 +93,14 @@ export function createSlackDeliverer(deps: {
   continuePrivate?: (runId: string, task: string) => Promise<void>;
   core: SlackCoreClient;
   webUiPublicUrl?: string;
+  webUiLinks?: false;
   flow: TurnFlow;
   threads: ReturnType<typeof createThreadTracker>;
   clientForIdentity(identity: string): any;
   card?: (channel: string, threadTs: string) => SlackStatusCard | undefined;
 }): { deliver(client: any, d: Delivery): Promise<void> } {
   const { core, flow, threads, clientForIdentity } = deps;
+  const linkedWebUiUrl = deps.webUiLinks === false ? undefined : deps.webUiPublicUrl;
   const recoveredRow = (d: Delivery): boolean =>
     typeof d.createdAt === "number" && Date.now() - d.createdAt > SLACK_DELIVERY_CLAIM_MS;
   const { inFlightRuns } = flow;
@@ -119,7 +126,7 @@ export function createSlackDeliverer(deps: {
     const continues = await personaContinues(core.readSurfaceMessages?.bind(core), at, d.destination.persona);
     const origin = originContext({
       ...(continues ? {} : { persona: d.destination.persona, project: d.destination.project }),
-      webUiPublicUrl: deps.webUiPublicUrl,
+      webUiPublicUrl: linkedWebUiUrl,
       ...(source ? { source } : {}),
     });
     return origin ? [...attribution, origin] : attribution;
@@ -292,7 +299,7 @@ export function createSlackDeliverer(deps: {
                 .postMessage(
                   slackPersonaReplyArgs(channel, uploadFailureNote(err), root, {
                     persona: d.destination.persona,
-                    webUiPublicUrl: deps.webUiPublicUrl,
+                    webUiPublicUrl: linkedWebUiUrl,
                   }),
                 )
                 .catch(swallowAs("slack: post upload-failure note", undefined));
@@ -408,22 +415,16 @@ export function createSlackDeliverer(deps: {
             return undefined;
           let card: { text: string; blocks: Array<Record<string, unknown>> } | null = null;
           if (d.destination.deploymentAccess) card = deployAccessMessage(d.destination.deploymentAccess, d.text);
-          if (commandApproval)
-            card = approvalMessage([
-              {
-                ...commandApproval,
-                reason: commandApproval.reason ?? "Approval required",
-                ...(deps.webUiPublicUrl && commandApproval.sessionId
-                  ? {
-                      originUrl: `${trimTrailingSlashes(deps.webUiPublicUrl.trim())}/s/${encodeURIComponent(commandApproval.sessionId)}`,
-                    }
-                  : {}),
-              },
-            ]);
+          const pendingApproval = commandApproval
+            ? { ...commandApproval, reason: commandApproval.reason ?? "Approval required" }
+            : undefined;
+          if (pendingApproval) card = approvalMessage([pendingApproval]);
           let text = card?.text ?? toSlackMrkdwn(stripReactionDirectives(d.text));
           if (!text.trim() && !d.attachments?.length) return undefined;
           const channel = await openConversationFor(client, [d.destination.target]);
           const threadTs = d.destination.threadTs;
+          const commandFile = pendingApproval ? approvalCommandFile(pendingApproval) : undefined;
+          if (commandFile) await uploadTextFile(client, channel, threadTs, commandFile);
           const footer = await deliveryFooter(d, { channel, threadTs });
           if (!text.trim() && !footer.length && d.attachments?.length) text = "Files attached.";
           const blocks = card?.blocks ?? (footer.length ? blocksWithContext(text, footer) : undefined);
@@ -458,7 +459,7 @@ export function createSlackDeliverer(deps: {
               .postMessage(
                 slackPersonaReplyArgs(channel, uploadFailureNote(uploadError), threadTs, {
                   persona: d.destination.persona,
-                  webUiPublicUrl: deps.webUiPublicUrl,
+                  webUiPublicUrl: linkedWebUiUrl,
                 }),
               )
               .catch(swallowAs("slack: post principal upload-failure note", undefined));
